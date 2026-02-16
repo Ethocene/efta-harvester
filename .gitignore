@@ -1,0 +1,19 @@
+# Local Authentication & Sessions
+state.json
+.auth_state/
+
+# Credentials & Config
+.env
+rclone.conf
+
+# Data & Logs (The actual heist results)
+data/
+*.pdf
+harvester.log
+miscategorized.csv
+
+# Python/Playwright Artifacts
+__pycache__/
+.pytest_cache/
+
+.DS_Store

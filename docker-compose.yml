@@ -1,0 +1,9 @@
+services:
+  hoarder:
+    build: .
+    container_name: efta-hoarder
+    env_file: .env
+    volumes:
+      - ./data:/app/data
+      - ./state.json:/app/state.json
+    restart: unless-stopped
