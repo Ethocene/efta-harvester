@@ -20,8 +20,18 @@ from playwright.async_api import async_playwright
 
 # --- DATASET REGISTRY ---
 DATASETS = {
-    "10": {"start": 1262782, "end": 2205654, "path": "DataSet%2010"},
-    "11": {"start": 2205655, "end": 2730264, "path": "DataSet%2011"},
+    1:  {"path": "DataSet%201",  "start": 1,        "end": 3158,    "type": "FBI 302s / PBPD Early Files"},
+    2:  {"path": "DataSet%202",  "start": 3159,     "end": 3857,    "type": "Foundational Documents"},
+    3:  {"path": "DataSet%203",  "start": 3858,     "end": 5586,    "type": "Legal Correspondence"},
+    4:  {"path": "DataSet%204",  "start": 5705,     "end": 8320,    "type": "FBI Evidence Logs"},
+    5:  {"path": "DataSet%205",  "start": 8409,     "end": 8528,    "type": "Administrative Records"},
+    6:  {"path": "DataSet%206",  "start": 8529,     "end": 8998,    "type": "Procedural Filings"},
+    7:  {"path": "DataSet%207",  "start": 9016,     "end": 9664,    "type": "Victim Impact Summaries"},
+    8:  {"path": "DataSet%208",  "start": 9676,     "end": 39023,   "type": "SDNY Investigative Records"},
+    9:  {"path": "DataSet%209",  "start": 39025,    "end": 1262781, "type": "High-Value Emails / Musk / Tisch"},
+    10: {"path": "DataSet%2010", "start": 1262782,  "end": 2205654, "type": "Media Metadata (Photos/Video)"},
+    11: {"path": "DataSet%2011", "start": 2205655,  "end": 2730264, "type": "Financial & Flight Records"},
+    12: {"path": "DataSet%2012", "start": 2730265,  "end": 2731783, "type": "Late Production Supplemental"}
 }
 
 # --- CONFIGURATION ---
@@ -33,13 +43,60 @@ REPO_STATUS_URL = "https://raw.githubusercontent.com/ethocene/efta-hoarder/main/
 MIN_PDF_SIZE = 5120  # 5KB - Smaller is likely a gate or 404 page
 MAX_STREAK = 5        # Consecutive TEMP_FAILs before sleeping
 COOL_DOWN = 300       # 5 minutes in seconds
+MAX_CONCURRENT_WORKERS = 5  # Start with 5, scale to 10 if your CPU/RAM stays low
 
 # Arguments: [Target Dataset] [Total Segments] [My Segment Index]
-TARGET_DS = sys.argv[1] if len(sys.argv) > 1 else "11"
+TARGET_DS = int(sys.argv[1]) if len(sys.argv) > 1 else 11
 TOTAL_SEGS = int(sys.argv[2]) if len(sys.argv) > 2 else 100 
 MY_SEG_IDX = int(sys.argv[3]) if len(sys.argv) > 3 else 0
 
 
+async def worker(worker_id, queue, browser, ds_id):
+    """A persistent worker that pulls serials from the queue."""
+    # Create a dedicated page (tab) for this worker
+    page = await browser.new_page()
+    
+    while True:
+        serial = await queue.get()
+        if serial is None: # Exit signal
+            break
+            
+        # Use our existing high-integrity download function
+        result = await attempt_download(page, serial, ds_id)
+        
+        # Update your global stats/dashboard here based on result
+        # (e.g., stats['secured'] += 1 if result == "SUCCESS")
+        
+        queue.task_done()
+    
+    await page.close()
+
+async def harvest_concurrent(ds_id, start_serial, end_serial):
+    queue = asyncio.Queue()
+    
+    # 1. Fill the queue with the range
+    for s in range(start_serial, end_serial + 1):
+        queue.put_nowait(s)
+        
+    # 2. Launch the browser
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(headless=True)
+        
+        # 3. Start the workers
+        tasks = []
+        for i in range(MAX_CONCURRENT_WORKERS):
+            task = asyncio.create_task(worker(i, queue, browser, ds_id))
+            tasks.append(task)
+            
+        # 4. Wait for the queue to be empty
+        await queue.join()
+        
+        # 5. Shut down workers
+        for _ in range(MAX_CONCURRENT_WORKERS):
+            queue.put_nowait(None)
+        await asyncio.gather(*tasks)
+        await browser.close()
+        
 def ensure_environment():
     """Ensure the data directory exists and is writable."""
     if not os.path.exists(DATA_DIR):

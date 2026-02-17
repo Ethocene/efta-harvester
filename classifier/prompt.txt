@@ -1,0 +1,76 @@
+System Goal: Build a high-performance, asynchronous "Blind Audit" service that fetches sensitive files from a DOJ repository into volatile RAM, extracts forensic metadata via AI, and logs results without ever writing the binary file to persistent storage.
+
+Core Tech Stack:
+
+Backend: Python 3.11+ / FastAPI
+
+Scraper: Playwright (Headless Chromium) with asyncio
+
+Processing: io.BytesIO for RAM-only handling.
+
+AI Integration: OpenAI or Gemini Vision API (for PDF/Image OCR and classification).
+
+Database: SQLite (for local credit/serial tracking) or PostgreSQL.
+
+Functional Requirements:
+
+RAM-Only Pipeline: Implement a stream_to_ram function. The binary payload must never touch the disk. Use shutil.copyfileobj into an io.BytesIO buffer.
+
+The "Safety Guard" Classifier:
+
+Convert the first page/frame of the buffer to a low-res image.
+
+Send to AI Vision with a "Privacy First" prompt: "Identify document type and filing date. If human imagery or PII-dense photos are detected, return 'REDACTION_REQUIRED' and abort."
+
+Concurrency & Scaling: Implement an asyncio.Queue worker system. Support MAX_WORKERS to handle 404-heavy "Canyons" efficiently.
+
+Credit/Payment System:
+
+Simple API endpoints: /deposit_credits, /request_scan, /status/{serial}.
+
+A "Public Timeline" endpoint /map that returns JSON of verified serials, types, and dates.
+
+Forensic Logging:
+
+Log 404s, 200s, and AI classifications.
+
+Record "Chrono-Density" metrics (gap between successful filing dates).
+
+Security & Safety Constraints:
+
+Automatic Purge: The memory buffer must be .close() and deleted immediately after the AI inference returns.
+
+Error Handling: If an Exception occurs during processing, the buffer must be cleared in the finally block.
+
+Credential Masking: Use .env for all API keys and S3/DB credentials.
+
+User Output: Generate a CLI dashboard (using rich) that shows real-time progress:
+[Serial: 12345] | [Status: 200] | [AI: Financial/2004-05-12] | [Credits: 4500]
+
+Hardware & VRAM Management Logic:
+
+Semaphore Control: Implement a global asyncio.Semaphore(value=2) specifically for the Vision Inference function.
+
+Why: Even with a high-end GPU, loading multiple vision model instances into VRAM simultaneously will cause an Out of Memory (OOM) crash.
+
+Flow: The Scraper Workers can run at MAX_WORKERS=10, but they must "queue up" at the Inference Semaphore. Only 2 workers should be allowed to engage the GPU at a time.
+
+Model Pre-loading: Ensure the service calls ollama.pull and ollama.load during the startup phase so the first user request doesn't timeout while waiting for a 5GB model download.
+
+
+Prompt For local Ollama Vision Model:
+
+"You are a forensic document classifier. Your first priority is safety.
+
+Look for human faces, nudity, or graphic evidence. If found, respond ONLY with 'DANGER_REDACT' and terminate.
+
+If the image is a document, extract:
+
+Document Title (e.g., 'FBI 302', 'Bank Statement', 'Email Printout').
+
+Date of Document (YYYY-MM-DD).
+
+Presence of 'Hard Drive' or 'Digital Evidence' references.
+
+If it is a photo of a physical object (e.g., a hard drive, a CD-ROM, a room), describe the object only.
+Output strictly in JSON format."
