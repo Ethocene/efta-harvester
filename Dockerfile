@@ -15,6 +15,7 @@ ENV PYTHONDONTWRITEBYTECODE=1
 
 # 3. Set up working directory
 WORKDIR /app
+RUN mkdir /app/data 
 
 # 4. Install Python requirements
 # We install pandas for the heatmap tool and playwright for the scraper
